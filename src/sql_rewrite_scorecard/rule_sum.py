@@ -26,15 +26,51 @@ from sql_rewrite_scorecard.tokens import (
 )
 
 
-def _is_binary_plus(tokens: list[Token], idx: int) -> bool:
-    """Tell a + b apart from a leading sign (+a) and an exponent (1e+3)."""
-    if tokens[idx] != ("OTHER", "+") or idx == 0 or tokens[idx - 1][0] == "OTHER":
+def _is_binary_plus_or_minus(tokens: list[Token], idx: int) -> bool:
+    """Tell binary + or - apart from unary signs and exponents (1e+3, 1e-3)."""
+    tok = tokens[idx]
+    if tok[0] != "OTHER" or tok[1] not in ("+", "-"):
         return False
-    return not (is_word(tokens, idx - 1, "E") and idx > 1 and tokens[idx - 2][0] == "NUM")
+    if idx == 0:
+        return False
+    prev = tokens[idx - 1]
+    if prev[0] == "OTHER" and prev[1] in (
+        "+",
+        "-",
+        "*",
+        "/",
+        "=",
+        "<=",
+        ">=",
+        "<>",
+        "!=",
+        ",",
+        "(",
+    ):
+        return False
+    if prev[0] == "KEYWORD" and prev[1] in (
+        "SELECT",
+        "WHERE",
+        "AND",
+        "OR",
+        "NOT",
+        "IN",
+        "BETWEEN",
+        "LIKE",
+        "AS",
+        "CASE",
+        "WHEN",
+        "THEN",
+        "ELSE",
+    ):
+        return False
+    if tok[1] in ("+", "-") and is_word(tokens, idx - 1, "E") and idx > 1 and tokens[idx - 2][0] == "NUM":
+        return False
+    return True
 
 
 def _addends(tokens: list[Token]) -> list[list[Token]]:
-    """Split an expression on the additions outside parentheses and CASE ... END."""
+    """Split an expression on additions and subtractions outside parentheses and CASE ... END."""
     expr = unwrap_parens(tokens)
     parts: list[list[Token]] = []
     depth = start = 0
@@ -43,8 +79,11 @@ def _addends(tokens: list[Token]) -> list[list[Token]]:
             depth += 1
         elif is_punct(expr, idx, ")") or is_word(expr, idx, "END"):
             depth -= 1
-        elif depth == 0 and _is_binary_plus(expr, idx):
+        elif depth == 0 and _is_binary_plus_or_minus(expr, idx):
+            op_token = expr[idx]
             parts.append(expr[start:idx])
+            if op_token[1] == "-":
+                parts.append([("OTHER", "-")] + expr[idx + 1 : idx + 2])
             start = idx + 1
     if not parts:
         return [expr]
